@@ -38,8 +38,7 @@ from typing import Optional
 from imference_engine.managers import builds as _builds
 from imference_engine.managers.builds import AUTO, ModelBuild
 
-__all__ = ["AUTO", "BUILDS", "FALLBACK", "TURBO_BUILDS", "TURBO_FALLBACK", "build_named",
-           "recommend_build", "recommend_turbo_build"]
+__all__ = ["AUTO", "BUILDS", "FALLBACK", "build_named", "recommend_build"]
 
 COMFY_REPO = "Comfy-Org/MOSS-Image"
 BF16_FILE = "diffusion_models/moss_image_sft_bf16.safetensors"
@@ -65,30 +64,6 @@ FALLBACK = ModelBuild("bf16", COMFY_REPO, BF16_FILE, "bf16", None, 0.0, 27.0,
                       "no CUDA VRAM reading: plain bf16 weights", transformer="bf16")
 
 
-# --- Turbo (backend "moss-image-turbo"): SFT with lodestones' 8-step DMD LoRA
-# merged in, int8 ConvRot — a drop-in for INT8_FILE (same tensors, same format,
-# same footprint: 16.8 GB peak resident, measured 2026-11-25). There is no bf16
-# turbo file, so the top tier is the int8 file too. The floors and offload
-# modes are those of BUILDS on purpose: a launcher that asks recommend_build()
-# for the offload mode gets the right one for both backends.
-TURBO_REPO = "Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot"
-TURBO_FILE = "moss_image_sft_8stepdmd_int8_convrot.safetensors"
-
-TURBO_BUILDS: tuple = (
-    ModelBuild("balanced", TURBO_REPO, TURBO_FILE, "fp8", None, 20.0, 16.8,
-               "8-step int8 file held in fp8 + fp8 encoder, all resident", transformer="fp8"),
-    ModelBuild("offload", TURBO_REPO, TURBO_FILE, "fp8", "model", 11.0, 9.5,
-               "8-step int8 file held in fp8 + fp8 encoder, model offload", transformer="fp8"),
-    ModelBuild("minimal", TURBO_REPO, TURBO_FILE, "fp8", "group", 0.0, 2.4,
-               "8-step int8 file held in fp8 + fp8 encoder, group offload", transformer="fp8"),
-)
-
-# No CUDA: the same file, dequantized to bf16 (float8 storage needs CUDA kernels).
-TURBO_FALLBACK = ModelBuild("bf16", TURBO_REPO, TURBO_FILE, "bf16", None, 0.0, 27.0,
-                            "no CUDA VRAM reading: 8-step int8 file dequantized to bf16",
-                            transformer="bf16")
-
-
 def build_named(name: str) -> ModelBuild:
     return _builds.build_named(BUILDS, name)
 
@@ -97,8 +72,3 @@ def recommend_build(vram_gb: Optional[float]) -> ModelBuild:
     """The best build for a card with ``vram_gb`` GiB of TOTAL VRAM (``None`` =
     no CUDA reading -> plain bf16). See ``managers.builds.pick_build``."""
     return _builds.pick_build(BUILDS, vram_gb, FALLBACK)
-
-
-def recommend_turbo_build(vram_gb: Optional[float]) -> ModelBuild:
-    """The 8-step build for a card with ``vram_gb`` GiB of TOTAL VRAM."""
-    return _builds.pick_build(TURBO_BUILDS, vram_gb, TURBO_FALLBACK)

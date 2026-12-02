@@ -14,12 +14,6 @@ is semver (pre-1.0: breaking changes may ride a minor bump — read **Breaking**
   (small decoder). Text-to-image only: 50 steps, guidance 3.0, two passes per
   step. `backend_options`: `shift`, `uncond_skip_layers`, `slg_layers` /
   `slg_scale` / `slg_start` / `slg_stop`, `max_sequence_length`.
-- **`moss-image-turbo` backend**: the same model in 8 steps without CFG.
-  `weights_path="auto"` fetches SFT with the community 8-step DMD distillation
-  merged in (int8 ConvRot, `Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot`),
-  with the same per-VRAM tiers and offload modes as `moss-image`. Shares the
-  base tree and the LoRA family (`PipelineBackend.lora_family`, optional: a
-  backend variant can take its parent's LoRAs).
 - **Not in diffusers — vendored.** Upstream ships one pipeline file meant for
   `trust_remote_code`; it lives in `mossimage/pipeline.py` and the pipeline is
   assembled by hand. No code is loaded from a model repository or the mirror.

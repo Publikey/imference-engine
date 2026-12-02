@@ -1,4 +1,4 @@
-# MOSS-Image (`moss-image`, `moss-image-turbo`)
+# MOSS-Image (`moss-image`)
 
 OpenMOSS / MOSI.AI's text-to-image model: a 5B single-stream flow-matching
 transformer (42 blocks, width 3072), a **Qwen3.5-9B** text encoder and the
@@ -28,19 +28,6 @@ img = engine.generate(
            '"Soup of the day: pumpkin & ginger - 4.50"',
 ).images[0]
 ```
-
-## Two backends
-
-| backend | recipe | `weights_path="auto"` |
-|---|---|---|
-| `moss-image` | 50 steps, CFG 3 — 100 transformer passes, negative prompt honored | the official SFT weights (Comfy-Org files) |
-| `moss-image-turbo` | 8 steps, CFG 1 — 8 passes, negative prompt inert | SFT with the community 8-step DMD distillation merged in |
-
-Same loader, pipeline, base tree and LoRA family. The turbo file is
-`Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot` (Apache-2.0): the official
-SFT transformer plus lodestones' 8-step LoRA, merged in fp32 and quantized to
-int8 ConvRot — a drop-in for the Comfy-Org int8 file, same footprint. It is a
-third-party merge of a LoRA its author still calls work in progress.
 
 ## What it does
 
@@ -81,6 +68,22 @@ files are dequantized in memory by the loader shared with Krea 2; nothing is
 rewritten on disk. A file quantized on disk is then **held in float8** (bf16
 compute), about 5 GB instead of 10 GB.
 
+**The 8-step model.** There is one backend: a few-step checkpoint is a weights
+file with its recipe, like a Turbo file on Z-Image. The mirrored one is
+`Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot` (Apache-2.0): the official SFT
+transformer plus lodestones' 8-step LoRA, merged in fp32 and quantized to int8
+ConvRot — a drop-in for the Comfy-Org int8 file, same footprint. Register that
+file with `defaults: {num_steps: 8, guidance_scale: 1.0}`: 8 transformer passes
+instead of 100, no CFG (the negative prompt is inert). It is a third-party merge
+of a LoRA its author still calls work in progress. The caller picks the offload
+mode for a file it registers itself; the table below applies (`balanced` from
+20 GiB, `offload` from 11, `minimal` below).
+
+Text against the 50-step model, 3 prompts x 4 seeds each: the requested text was
+exact on all 12 images with both. On the poster prompt the 8-step file added
+invented text (a garbled second title, filler lines) on 3 images of 4, the
+50-step model on 1 of 4.
+
 **Few-step files.** Community checkpoints with a distillation merged in (the
 8-step DMD merges, "turbo" files) run at CFG 1 in a handful of steps. Nothing in
 the weights says so, only the file name: a model registered **without defaults**
@@ -104,17 +107,6 @@ Measured on an RTX 3090 at 1024x1024, 20 steps (2026-11-25).
 | `offload` | 11 GiB | int8 file, held in fp8 | fp8 | model | 9.5 GB | 9.6 GB |
 | `minimal` | below 11 GiB | int8 file, held in fp8 | fp8 | group | 2.4 GB | 5.8 GB |
 
-`moss-image-turbo` uses the same floors and offload modes with the 8-step file on
-every tier (there is no bf16 turbo file): `balanced` from 20 GiB, `offload` from
-11 GiB, `minimal` below. Validated 2026-12-02 from the CDN mirror only, under
-VRAM caps of 20, 15, 11, 7.5 and 5.5 GiB (peaks 16.6 / 9.5 / 9.5 / 2.2 / 2.2 GB),
-with a LoRA on top.
-
-Text against the 50-step model, 3 prompts x 4 seeds each: the requested text was
-exact on all 12 images with both. On the poster prompt the 8-step model added
-invented text (a garbled second title, filler lines) on 3 images of 4, the
-50-step model on 1 of 4.
-
 What the measurements showed:
 
 - **The encoder is the largest part**: 16.8 GB in bf16, against 10.2 GB for the
@@ -129,12 +121,12 @@ What the measurements showed:
 - **Offload costs little**: +4% with model offload and +7% with group offload on
   the test host. The model is compute-bound.
 - **Timings** (RTX PRO 4000 Blackwell 24 GB, torch 2.11, 1024x1024, warm call,
-  2026-12-02): `moss-image` 86 s resident and 95 s with model offload (50
-  steps); `moss-image-turbo` 7.1 s resident, 16.5 s with model offload, 16.8 s
-  with group offload (8 steps), 11.3 s resident at 1536x1024. With offload the
-  encoder and transformer swaps cost about as much as the 8 passes themselves.
-  The RTX 3090 used for the VRAM table was power-capped by its provider and
-  gives no usable timing.
+  2026-12-02): 50 steps take 86 s resident and 95 s with model offload; the
+  8-step file 7.1 s resident, 16.5 s with model offload, 16.8 s with group
+  offload, and 11.3 s resident at 1536x1024. With offload the encoder and
+  transformer swaps cost about as much as the 8 passes themselves. The RTX 3090
+  used for the VRAM table was power-capped by its provider and gives no usable
+  timing.
 
 Offload is a `RuntimeConfig` setting: with `weights_path="auto"` the backend picks
 the file and the encoder storage, and the caller applies `build.runtime_kwargs()`.
@@ -216,7 +208,7 @@ Comfy-Org/MOSS-Image/diffusion_models/moss_image_sft_int8_convrot.safetensors   
 Comfy-Org/MOSS-Image/diffusion_models/moss_image_sft_bf16.safetensors           # "quality", no-CUDA fallback
 Comfy-Org/MOSS-Image/diffusion_models/moss_image_base_int8_convrot.safetensors  # Base checkpoint
 lodestones/MOSS-Image-SFT-8-steps-dmd/lora.safetensors                          # 8-step LoRA
-Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot/moss_image_sft_8stepdmd_int8_convrot.safetensors   # moss-image-turbo
+Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot/moss_image_sft_8stepdmd_int8_convrot.safetensors   # 8-step file
 ```
 
 The repository's `pipeline_moss_image.py` copies are deliberately not mirrored.
