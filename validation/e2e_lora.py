@@ -1,12 +1,13 @@
 """LoRA check through the Engine: render without, with (twice), and without again.
 
     python validation/e2e_lora.py --backend B --lora PATH[:weight] [--lora ...] --tag T
-        [--weights W] [--vram GiB] [--offload m] [--source IMG] [--prompt P] [--steps N]
+        [--weights W] [--base REPO] [--vram GiB] [--offload none|model|group] [--source IMG]
+        [--prompt P] [--steps N] [--cfg G]
 
 Pass (``"ok": true`` in the ``LORA {json}`` line) when the LoRA changes the image,
 the second request reuses the cached adapter with an identical result, and the
 resident pipe renders the original image again once the LoRA is deactivated.
-Backends with a build table only (flux2-klein, lumina2).
+Backends with a build table only (flux2-klein, lumina2, moss-image).
 """
 import argparse
 import importlib
@@ -27,6 +28,8 @@ ap.add_argument("--offload", default=None)
 ap.add_argument("--source", default=None)
 ap.add_argument("--prompt", default="a red fox in a snowy forest, golden hour")
 ap.add_argument("--steps", type=int, default=None)
+ap.add_argument("--cfg", type=float, default=None)
+ap.add_argument("--base", default=None)
 ap.add_argument("--tag", required=True)
 ap.add_argument("--out", default="validation/renders")
 a = ap.parse_args()
@@ -39,19 +42,24 @@ from imference_engine.managers import builds as bmod  # noqa: E402
 
 if a.vram is not None:
     bmod.cuda_vram_gb = lambda: a.vram
-pkg = {"flux2-klein": "flux2klein", "lumina2": "lumina2"}[a.backend]
+pkg = {"flux2-klein": "flux2klein", "lumina2": "lumina2", "moss-image": "mossimage",
+       "moss-image-turbo": "mossimage"}[a.backend]
 build = importlib.import_module(f"imference_engine.{pkg}.builds").recommend_build(bmod.cuda_vram_gb())
 cfg = RuntimeConfig.from_env()
-if a.offload:
+if a.offload == "none":
+    cfg.enable_offload = False            # force everything resident
+elif a.offload:
     cfg.enable_offload, cfg.offload_mode = True, a.offload
 elif a.weights == "auto":
     for k, v in build.runtime_kwargs().items():
         setattr(cfg, k, v)
 eng = Engine(runtime=cfg).load()
-eng.register_model("m", backend=a.backend, weights_path=a.weights)
+eng.register_model("m", backend=a.backend, weights_path=a.weights, base_model=a.base)
 kw = dict(model="m", seed=42, prompt=a.prompt)
 if a.steps:
     kw["num_steps"] = a.steps
+if a.cfg is not None:
+    kw["guidance_scale"] = a.cfg
 if a.source:
     from PIL import Image
     kw["source_image"] = Image.open(a.source).convert("RGB")

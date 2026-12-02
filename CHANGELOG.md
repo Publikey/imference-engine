@@ -5,6 +5,56 @@ All notable changes to imference-engine. Workers pin a **tagged** version (see
 Format loosely follows [Keep a Changelog](https://keepachangelog.com); versioning
 is semver (pre-1.0: breaking changes may ride a minor bump — read **Breaking**).
 
+## [Unreleased]
+
+### Added
+
+- **MOSS-Image backend** (`moss-image`, extra `[moss-image]`, in `[runtime]`).
+  OpenMOSS / MOSI.AI's Apache-2.0 5B flow DiT + Qwen3.5-9B encoder + FLUX.2 VAE
+  (small decoder). Text-to-image only: 50 steps, guidance 3.0, two passes per
+  step. `backend_options`: `shift`, `uncond_skip_layers`, `slg_layers` /
+  `slg_scale` / `slg_start` / `slg_stop`, `max_sequence_length`.
+- **`moss-image-turbo` backend**: the same model in 8 steps without CFG.
+  `weights_path="auto"` fetches SFT with the community 8-step DMD distillation
+  merged in (int8 ConvRot, `Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot`),
+  with the same per-VRAM tiers and offload modes as `moss-image`. Shares the
+  base tree and the LoRA family (`PipelineBackend.lora_family`, optional: a
+  backend variant can take its parent's LoRAs).
+- **Not in diffusers — vendored.** Upstream ships one pipeline file meant for
+  `trust_remote_code`; it lives in `mossimage/pipeline.py` and the pipeline is
+  assembled by hand. No code is loaded from a model repository or the mirror.
+  Same image as upstream, pixel for pixel, with bf16 weights.
+- **ComfyUI / civitai single files**: int8 ConvRot, fp8 (scaled or plain) and
+  bf16, with or without the `model.diffusion_model.` prefix. Their fused
+  `proj.qkv` projections are split to the official layout (exact). A quantized
+  file is held in float8 (about 5 GB instead of 10). NVFP4 / int4 / mixed-bit
+  and GGUF files are refused with a message.
+- **Per-machine build selection** (`imference_engine.mossimage.recommend_build`,
+  pure Python): `quality` (bf16 file, >= 30 GiB), `balanced` (int8 file, >= 20),
+  `offload` (model offload, >= 11), `minimal` (group offload). The encoder is
+  stored in fp8 on every CUDA build. Env: `MOSS_IMAGE_ENCODER`,
+  `MOSS_IMAGE_FP8_STORAGE`, `MOSS_IMAGE_VAE`.
+- **MOSS-Image LoRAs** (`supports_loras`): official, bare A/B and kohya key
+  layouts, including kohya files on the fused `qkv` projection. The community
+  8-step DMD LoRA is validated (8 passes, guidance 1.0). The upstream edit LoRA
+  is refused.
+- **MOSS-Image few-step checkpoints**: a file whose name carries an explicit
+  marker ("8steps", "4-step", "turbo", "dmd") and that is registered without
+  defaults gets `num_steps` from the name and `guidance_scale=1.0`
+  (`weights_defaults`). Catalog `defaults:` win; unmarked files are unchanged.
+- `krea2.convert.normalize_quantized_state_dict`: the model-agnostic half of
+  the Krea 2 single-file normalization (prefix strip, int8-ConvRot / fp8
+  dequant, dtype unification), now shared with MOSS-Image. Krea 2 behavior is
+  unchanged.
+- `validation/e2e_lora.py`: `--base`, `--cfg`, and `--offload none` (everything
+  resident; it used to fall back to model offload).
+
+### Notes
+
+- **MOSS-Image decodes in bf16**, upstream in fp32: half the decode memory
+  (2.0 GiB instead of 3.9 GiB at 1024x1024) for a 56.7 dB difference.
+  `MOSS_IMAGE_VAE=fp32` restores upstream.
+
 ## [0.7.0] — 2026-11-19
 
 ### Changed

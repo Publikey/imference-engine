@@ -59,7 +59,8 @@ from imference_engine import Engine, RuntimeConfig  # noqa: E402 — after loggi
 PKG = {"flux2-klein": "flux2klein", "ernie-image": "ernieimage", "lumina2": "lumina2",
        "qwenimage": "qwenimage", "qwenimage-layered": "qwenimage", "longcat": "longcat",
        "longcat-edit": "longcat", "ovis-image": "ovisimage", "kandinsky5": "kandinsky5",
-       "kandinsky5-edit": "kandinsky5", "hidream": "hidream", "joyimage-edit": "joyimage"}
+       "kandinsky5-edit": "kandinsky5", "hidream": "hidream", "joyimage-edit": "joyimage",
+       "moss-image": "mossimage", "moss-image-turbo": "mossimage"}
 build = None
 cfg = RuntimeConfig.from_env()
 pkg = PKG.get(a.backend)
@@ -69,7 +70,9 @@ if pkg:
         bmod = importlib.import_module("imference_engine.managers.builds")
         if a.vram is not None:
             bmod.cuda_vram_gb = lambda: a.vram
-        fn = getattr(mod, "recommend_layered_build" if a.backend.endswith("layered") else "recommend_build")
+        fn_name = ("recommend_layered_build" if a.backend.endswith("layered")
+                   else "recommend_turbo_build" if a.backend.endswith("-turbo") else "recommend_build")
+        fn = getattr(mod, fn_name)
         build = fn(bmod.cuda_vram_gb())
     except (ImportError, AttributeError):
         build = None

@@ -33,6 +33,7 @@ Repo staged per engine (from base_models.yaml + the backend, single source of tr
     ernie-image baidu/ERNIE-Image-Turbo                      (Apache-2.0, ungated; no prompt enhancer)
     lumina2    Alpha-VLLM/Lumina-Image-2.0                   (Apache-2.0 + Gemma terms; fp32 encoder —
                the slim bf16 base is built by validation/stage_lumina_slim.py)
+    moss-image OpenMOSS-Team/MOSS-Image-SFT                  (Apache-2.0, ungated; no pipeline .py files)
     (sdxl/zimage work too if you pass them — already mirrored in your setup)
 
 Credentials (env): R2_ENDPOINT (full S3 endpoint; R2_ENDPOINT_URL / R2_ACCOUNT_ID
@@ -106,6 +107,8 @@ _BACKENDS = {
     "qwenimage-layered": "imference_engine.qwenimage:QwenImageLayeredBackend",
     "longcat": "imference_engine.longcat:LongCatBackend",
     "longcat-edit": "imference_engine.longcat:LongCatEditBackend",
+    "moss-image": "imference_engine.mossimage:MossImageBackend",
+    "moss-image-turbo": "imference_engine.mossimage:MossImageTurboBackend",
 }
 
 

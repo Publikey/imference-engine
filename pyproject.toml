@@ -284,9 +284,27 @@ longcat = [
     "huggingface_hub>=0.24",
     "requests>=2.31",
 ]
+# MOSS-Image (OpenMOSS / MOSI.AI) — 5B flow DiT + Qwen3.5-9B encoder + the
+# FLUX.2 VAE. Not in diffusers: the pipeline is vendored (mossimage/pipeline.py).
+# Same stack, no extra wheel: the low-memory builds are fp8 storage.
+moss-image = [
+    "torch>=2.6",
+    "diffusers==0.43.0",
+    "transformers==5.22.2",
+    "accelerate==1.15.0",
+    "peft==0.21.2",
+    "ftfy==6.3.1",
+    "sentencepiece==0.2.1",
+    "protobuf>=4",
+    "safetensors>=0.4",
+    "Pillow>=10",
+    "numpy",
+    "huggingface_hub>=0.24",
+    "requests>=2.31",
+]
 # Deprecated back-compat alias (workers/CI referencing [runtime]). Equals the
 # union of the per-backend image extras. Prefer the specific extra.
-runtime = ["imference-engine[sdxl,sd15,zimage,flux,chroma,qwenimage,anima,krea2,flux2-klein,ernie-image,lumina2,longcat]"]
+runtime = ["imference-engine[sdxl,sd15,zimage,flux,chroma,qwenimage,anima,krea2,flux2-klein,ernie-image,lumina2,longcat,moss-image]"]
 azure = ["azure-storage-blob>=12"]
 # Editing tools (imference_engine.tools): Pillow utilities + the ONNX light
 # models (upscale, background removal, eraser, click-select, faces, RIFE).
