@@ -44,6 +44,7 @@ _MAX_HEADER_BYTES = 100 * 1024 * 1024
 SDXL, SD15, SD2, FLUX = "sdxl", "sd15", "sd2", "flux"
 ZIMAGE, KREA2, ANIMA = "zimage", "krea2", "anima"
 FLUX2_KLEIN, LUMINA2 = "flux2-klein", "lumina2"
+MOSS = "moss-image"
 
 # Z-Image inherited Lumina-Image 2.0's block names (layers / context_refiner /
 # noise_refiner), so the key layout alone cannot tell their LoRAs apart: the
@@ -66,6 +67,9 @@ _ANIMA_KEYS = re.compile(
     r"(llm_adapter\.|text_conditioner\.|adaln_modulation_(self_attn|cross_attn|mlp)|"
     r"\.(self_attn|cross_attn)\.(q_proj|k_proj|v_proj|output_proj)\.|transformer_blocks\.\d+\.norm[123]\.linear_[12])"
 )
+# MOSS-Image: every LoRA-able projection of a main block lives in a `proj`
+# ModuleDict (official `layers.N.proj.q`, kohya `layers_N_proj_qkv`).
+_MOSS_KEYS = re.compile(r"(^|[._])layers[._]\d+[._]proj[._](qkv|q|k|v|o|ffn_up_gate|ffn_down)([._]|$)")
 _UNET_KEYS = ("down_blocks", "up_blocks", "mid_block", "input_blocks", "output_blocks", "middle_block")
 
 _CROSS_ATTN_WIDTH = {2048: SDXL, 768: SD15, 1024: SD2}
@@ -144,7 +148,7 @@ def _family_from_metadata(md: dict) -> Optional[str]:
     if base.startswith("lumina"):
         return LUMINA2
     for prefix, fam in (("zimage", ZIMAGE), ("z_image", ZIMAGE), ("z-image", ZIMAGE),
-                        ("krea", KREA2), ("anima", ANIMA)):
+                        ("krea", KREA2), ("anima", ANIMA), ("moss", MOSS)):
         if base.startswith(prefix):
             return fam
 
@@ -161,7 +165,8 @@ def _family_from_metadata(md: dict) -> Optional[str]:
         return FLUX
     if "lumina" in arch:
         return LUMINA2
-    for needle, fam in (("z-image", ZIMAGE), ("zimage", ZIMAGE), ("krea", KREA2), ("anima", ANIMA)):
+    for needle, fam in (("z-image", ZIMAGE), ("zimage", ZIMAGE), ("krea", KREA2), ("anima", ANIMA),
+                        ("moss", MOSS)):
         if needle in arch:
             return fam
     return None
@@ -213,7 +218,7 @@ def _family_from_keys(keys: list[str], header: Optional[dict] = None) -> Optiona
             if width in widths:
                 return fam
         return ZIMAGE
-    for pattern, fam in ((_KREA2_KEYS, KREA2), (_ANIMA_KEYS, ANIMA)):
+    for pattern, fam in ((_KREA2_KEYS, KREA2), (_ANIMA_KEYS, ANIMA), (_MOSS_KEYS, MOSS)):
         if any(pattern.search(k) for k in keys):
             return fam
     if any(k.startswith("lora_te2_") or "text_encoder_2." in k for k in keys):

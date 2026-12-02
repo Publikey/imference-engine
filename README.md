@@ -20,7 +20,7 @@ script, or app.
 ### Why it's nice to use
 
 - **One API, many models.** SDXL · SD 1.5 · Z-Image · FLUX.1 · Chroma ·
-  Qwen-Image · Anima · Krea 2 Turbo · FLUX.2 klein · ERNIE-Image · Lumina-Image 2.0 · LongCat-Image, plus **Wan 2.2** text/image-to-video and
+  Qwen-Image · Anima · Krea 2 Turbo · FLUX.2 klein · ERNIE-Image · Lumina-Image 2.0 · LongCat-Image · MOSS-Image, plus **Wan 2.2** text/image-to-video and
   **MiniMax-H3** joint video+audio — each a first-class backend, none needing
   bespoke glue in your code.
 - **Offline-first.** Point `*_MODEL_CDN` at an R2/S3 mirror and cold loads pull
@@ -61,7 +61,7 @@ pip install -e ".[dev]"
 ```
 
 Extras: `sdxl` · `sd15` · `zimage` · `flux` · `chroma` · `qwenimage` · `anima`
-· `krea2` · `flux2-klein` · `ernie-image` · `lumina2` · `longcat` (and `runtime` = all twelve), `wan`, `minimax-h3`, `stage` (R2
+· `krea2` · `flux2-klein` · `ernie-image` · `lumina2` · `longcat` · `moss-image` (and `runtime` = all thirteen), `wan`, `minimax-h3`, `stage` (R2
 staging, boto3), `dev`. Every extra shares the one repo-wide
 `diffusers==0.43.0` pin (and the same transformers / accelerate / peft pins).
 
@@ -232,7 +232,7 @@ are interchangeable and no engine logic leaks into them.
 | `scheduler` | `str?` | `None` | Honored by SDXL / SD 1.5 only (see matrix). |
 | `batch` | `int` | `1` | N independent images, one seed each. |
 | `seed` | `int?` | `None` | `None` → random; batch uses `seed, seed+1, …`. |
-| `source_image` | `PIL.Image?` | `None` | Present ⇒ img2img (Krea 2, ERNIE-Image and Lumina-Image 2.0 excepted — t2i only). On `flux2-klein`, `qwenimage-edit` and `longcat-edit` it is a reference to edit from an instruction; a list passes several references. |
+| `source_image` | `PIL.Image?` | `None` | Present ⇒ img2img (Krea 2, ERNIE-Image, Lumina-Image 2.0 and MOSS-Image excepted — t2i only). On `flux2-klein`, `qwenimage-edit` and `longcat-edit` it is a reference to edit from an instruction; a list passes several references. |
 | `strength` | `float?` | `0.75` | img2img denoise strength (ignored by the reference-editing backends). |
 
 `MediaResult.layers` is set by `qwenimage-layered` only: per image, the list of RGBA
@@ -296,6 +296,8 @@ the complete cross-engine reference is in
 | `longcat` | flow DiT (6B) | honored (real CFG) | 4.0 (50 steps) | ignored (flow) | `prompt_rewrite` | ❌ (t2i) | — | bf16 · fp8 storage, picked per VRAM |
 | `longcat-edit` | flow DiT (6B) | honored if `guidance > 1` | **1.0** (Turbo, 8 steps) | ignored (flow) | — | ✅ instruction edit (no `strength`) | — | bf16 · fp8 storage, picked per VRAM |
 | `lumina2` | flow DiT (2.6B) | honored (real CFG) | 4.0 (30 steps) | ignored (flow) | `shift`, `cfg_trunc_ratio`, `system_prompt` | ❌ (t2i) | — | bf16 · GGUF, picked per VRAM |
+| `moss-image` | flow DiT (5B) | honored (real CFG) | 3.0 (50 steps) | ignored (flow) | `shift`, `uncond_skip_layers`, `slg_*` | ❌ (t2i) | — | bf16 · int8 / fp8 files held in fp8, picked per VRAM |
+| `moss-image-turbo` | flow DiT (5B) | **ignored** (no CFG) | **1.0** (8 steps) | ignored (flow) | `shift` | ❌ (t2i) | — | int8 file held in fp8, picked per VRAM |
 
 Notes worth knowing: **FLUX** ignores negatives (guidance-distilled) and defaults
 `guidance 3.5`; **Chroma** is de-distilled → true CFG, `guidance 2.0` (higher
@@ -345,6 +347,15 @@ are fp8 storage of the bf16 weights: 19.6 GB resident on 24 GB, 13.1 GB / 10.3 G
 with model offload — see `longcat.recommend_build`. All checkpoints share one
 mirrored copy of the Qwen2.5-VL encoder.
 
+**MOSS-Image** (Apache-2.0, 5B; Qwen3.5-9B encoder, FLUX.2 VAE) handles long
+prompts, text in the image and JSON layout prompts. It is not in diffusers: the
+upstream pipeline file is vendored, never loaded from a repository. The civitai
+/ ComfyUI single files load as shipped — int8 ConvRot, fp8, bf16. Undistilled
+(50 steps of CFG, two passes each), text-to-image only. The `moss-image-turbo`
+backend runs the community 8-step distillation instead (8 passes, no CFG). `weights_path="auto"`: int8 file + fp8 encoder
+resident on 24 GB (16.8 GB peak), model offload from 11 GiB (9.5 GB), group
+offload below (2.4 GB) — see `mossimage.recommend_build`.
+
 Deep dives: [SDXL + SD 1.5 + shared config](imference_engine/pipelines/README.md)
 · [Z-Image](imference_engine/zimage/README.md) ·
 [FLUX](imference_engine/flux/README.md) ·
@@ -356,6 +367,7 @@ Deep dives: [SDXL + SD 1.5 + shared config](imference_engine/pipelines/README.md
 [ERNIE-Image](imference_engine/ernieimage/README.md) ·
 [Lumina-Image 2.0](imference_engine/lumina2/README.md) ·
 [LongCat-Image](imference_engine/longcat/README.md) ·
+[MOSS-Image](imference_engine/mossimage/README.md) ·
 [Wan video](imference_engine/wan/README.md) ·
 [MiniMax-H3 video+audio](imference_engine/minimax_h3/README.md).
 
@@ -428,7 +440,7 @@ imference_engine/
     engine_base.py     #   BaseEngine (device resolve, cuda tune, seed)
     backend.py         #   Backend / PipelineBackend ABCs
   pipelines/           # base.py (PipelineBackend) + sdxl.py + sd15.py
-  zimage/ flux/ chroma/ qwenimage/ anima/ krea2/ flux2klein/ ernieimage/ lumina2/ longcat/   # one package per image backend
+  zimage/ flux/ chroma/ qwenimage/ anima/ krea2/ flux2klein/ ernieimage/ lumina2/ longcat/ mossimage/   # one package per image backend
   video/               # video architecture layer
     backend.py         #   VideoBackend ABC + VideoBuildContext
     residency.py       #   generic ResidencyManager
@@ -472,7 +484,10 @@ text-to-image + reference editing, per-VRAM build selection) is validated as of
 single files, per-VRAM build selection, text-to-image) is validated the same day
 on the same card, as is the **Lumina-Image 2.0 backend** (transformer-only,
 all-in-one and GGUF files; NetaYume and Neta Lumina finetunes).
-**LoRAs: SDXL, Z-Image, Krea 2, Anima, FLUX.2 klein, Lumina-Image 2.0** (`loras=` on `generate`; other backends log and ignore).
+The **MOSS-Image backend** (int8-ConvRot and bf16 single files, the official
+repository, per-VRAM build selection, LoRAs) is validated as of 2026-11-25 on an
+RTX 3090.
+**LoRAs: SDXL, Z-Image, Krea 2, Anima, FLUX.2 klein, Lumina-Image 2.0, MOSS-Image** (`loras=` on `generate`; other backends log and ignore).
 **Not yet wired:** Qwen-Image-Edit, quantized image builds, and MiniMax-H3 `ref2va`
 / int4-nvfp4 ConvRot loading (needs ComfyUI kernels). MPS (Apple Silicon) is
 untested.

@@ -167,6 +167,7 @@ class Engine(BaseEngine):
         from imference_engine.krea2.backend import Krea2Backend
         from imference_engine.longcat.backend import LongCatBackend, LongCatEditBackend
         from imference_engine.lumina2.backend import Lumina2Backend
+        from imference_engine.mossimage.backend import MossImageBackend, MossImageTurboBackend
         from imference_engine.pipelines.sd15 import SD15Backend
         from imference_engine.pipelines.sdxl import SDXLBackend
         from imference_engine.pipelines.zimage import ZImageBackend
@@ -208,6 +209,10 @@ class Engine(BaseEngine):
             LongCatBackend.engine: LongCatBackend(
                 cache_dir=cache_dir, cdn_base=cdn_base),
             LongCatEditBackend.engine: LongCatEditBackend(
+                cache_dir=cache_dir, cdn_base=cdn_base),
+            MossImageBackend.engine: MossImageBackend(
+                cache_dir=cache_dir, cdn_base=cdn_base),
+            MossImageTurboBackend.engine: MossImageTurboBackend(
                 cache_dir=cache_dir, cdn_base=cdn_base),
         }
 
@@ -498,7 +503,9 @@ class Engine(BaseEngine):
         resident_pipe = pipe
         if lora_configs:
             try:
-                self._loras.apply(resident_pipe, lora_configs, family=backend.engine)
+                # A backend variant (moss-image-turbo) shares its parent's LoRA family.
+                self._loras.apply(resident_pipe, lora_configs,
+                                  family=getattr(backend, "lora_family", None) or backend.engine)
             except Exception as e:  # noqa: BLE001 — surface as a result, not a crash
                 logger.error("LoRA apply failed: %s", e)
                 self._loras.deactivate(resident_pipe)

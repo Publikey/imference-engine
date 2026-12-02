@@ -274,3 +274,37 @@ anima:
   num_steps: 28
   guidance_scale: 6.0
   seed: 42
+
+moss-image:
+  mode: single_file
+  # Comfy-Org repackage of the official SFT transformer, int8 "ConvRot" (5.4 GB,
+  # Apache-2.0) — the format the ComfyUI / civitai ecosystem ships. The engine
+  # dequantizes it in memory and holds it in fp8. base_model supplies the
+  # Qwen3.5-9B encoder + FLUX.2 VAE (small decoder) + tokenizer + scheduler
+  # config and the transformer config. Text-to-image only.
+  repo: Comfy-Org/MOSS-Image
+  filename: diffusion_models/moss_image_sft_int8_convrot.safetensors
+  base_model: OpenMOSS-Team/MOSS-Image-SFT
+  offload: false
+  prompt: "a photo of a red fox in a snowy forest, golden hour, sharp focus, 85mm"
+  width: 1024
+  height: 1024
+  num_steps: 50           # undistilled, CFG with block 22 skipped in the negative branch
+  guidance_scale: 3.0
+  seed: 42
+
+moss-image-turbo:
+  mode: single_file
+  # SFT with lodestones' 8-step DMD LoRA merged in, int8 ConvRot (5.4 GB,
+  # Apache-2.0) — what `weights: auto` fetches for this backend. Same base tree
+  # as moss-image. 8 passes, no CFG (the negative prompt is inert).
+  repo: Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot
+  filename: moss_image_sft_8stepdmd_int8_convrot.safetensors
+  base_model: OpenMOSS-Team/MOSS-Image-SFT
+  offload: false
+  prompt: "a photo of a red fox in a snowy forest, golden hour, sharp focus, 85mm"
+  width: 1024
+  height: 1024
+  num_steps: 8
+  guidance_scale: 1.0
+  seed: 42

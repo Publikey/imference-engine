@@ -64,7 +64,7 @@ KREA2_TRANSFORMER_CONFIG: Dict[str, Any] = {
 }
 
 
-def strip_comfyui_prefix(sd: Dict[str, Any]) -> Dict[str, Any]:
+def strip_comfyui_prefix(sd: Dict[str, Any], label: str = "Krea 2") -> Dict[str, Any]:
     """Strip a ``model.diffusion_model.`` / ``diffusion_model.`` key prefix if
     present (all-in-one ComfyUI checkpoints; bare Comfy-Org files have none).
     In-memory — unlike the Z-Image backend's on-disk variant."""
@@ -75,7 +75,7 @@ def strip_comfyui_prefix(sd: Dict[str, Any]) -> Dict[str, Any]:
             break
     if not prefix_to_strip:
         return sd
-    logger.info("Krea 2: stripping ComfyUI %r key prefix", prefix_to_strip)
+    logger.info("%s: stripping ComfyUI %r key prefix", label, prefix_to_strip)
     return {
         (k[len(prefix_to_strip):] if isinstance(k, str) and k.startswith(prefix_to_strip) else k): v
         for k, v in sd.items()
@@ -132,8 +132,9 @@ class _DequantWorker:
     falls back to the CPU path for the remaining tensors — correctness never
     depends on the device."""
 
-    def __init__(self, device: "Any" = None) -> None:
+    def __init__(self, device: "Any" = None, label: str = "Krea 2") -> None:
         self.device = None if device in (None, "cpu") else device
+        self.label = label
         self.fell_back = False
 
     def run(self, fn, *tensors):
@@ -145,8 +146,8 @@ class _DequantWorker:
                 raise  # unsupported-format errors are not device failures
             except Exception as e:  # noqa: BLE001 — CPU fallback beats a hard fail
                 logger.warning(
-                    "Krea 2 dequant on %s failed (%s); falling back to CPU",
-                    self.device, e)
+                    "%s dequant on %s failed (%s); falling back to CPU",
+                    self.label, self.device, e)
                 self.fell_back = True
                 import torch
 
@@ -164,7 +165,7 @@ def _strip_key_prefix(key: str) -> str:
     return key
 
 
-def parse_header_quant_layers(quant_metadata: Any) -> Dict[str, dict]:
+def parse_header_quant_layers(quant_metadata: Any, label: str = "Krea 2") -> Dict[str, dict]:
     """Per-layer quant configs from a safetensors ``__metadata__`` dict.
 
     Comfy-Org files carry a per-layer ``.comfy_quant`` TENSOR; third-party
@@ -186,7 +187,7 @@ def parse_header_quant_layers(quant_metadata: Any) -> Dict[str, dict]:
     try:
         layers = json.loads(raw).get("layers", {})
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warning("Krea 2: unparseable _quantization_metadata header (%s)", e)
+        logger.warning("%s: unparseable _quantization_metadata header (%s)", label, e)
         return {}
     if not isinstance(layers, dict):
         return {}
@@ -202,6 +203,7 @@ def dequantize_int8_convrot(
     dtype: "Any",
     device: "Any" = None,
     header_layers: Dict[str, dict] | None = None,
+    label: str = "Krea 2",
 ) -> Dict[str, Any]:
     """Dequantize ComfyUI int8 'ConvRot' layers exactly: per-output-channel
     de-scale, then the involutive block-Hadamard un-rotation. The per-layer
@@ -231,7 +233,7 @@ def dequantize_int8_convrot(
     ]
     if not weight_keys:
         return sd
-    worker = _DequantWorker(device)
+    worker = _DequantWorker(device, label)
     out = dict(sd)
     count = 0
     for weight_key in weight_keys:
@@ -245,7 +247,7 @@ def dequantize_int8_convrot(
             config = header_layers[base]
         if config is None or scale_key not in out:
             raise RuntimeError(
-                f"Krea 2 checkpoint: int8 layer {weight_key!r} has no "
+                f"{label} checkpoint: int8 layer {weight_key!r} has no "
                 "quantization config (no .comfy_quant tensor and no "
                 "_quantization_metadata header entry)"
                 + ("" if scale_key in out else " / no .weight_scale")
@@ -261,18 +263,18 @@ def dequantize_int8_convrot(
             )
         except ValueError as e:
             raise RuntimeError(
-                f"Krea 2 checkpoint: cannot dequantize {weight_key!r}: {e}"
+                f"{label} checkpoint: cannot dequantize {weight_key!r}: {e}"
             ) from e
         del out[scale_key]
         count += 1
-    logger.info("Krea 2: dequantized %d int8-ConvRot tensors -> %s%s",
-                count, dtype,
+    logger.info("%s: dequantized %d int8-ConvRot tensors -> %s%s",
+                label, count, dtype,
                 f" (via {device})" if device and not worker.fell_back else "")
     return out
 
 
 def dequantize_scaled_fp8(
-    sd: Dict[str, Any], dtype: "Any", device: "Any" = None
+    sd: Dict[str, Any], dtype: "Any", device: "Any" = None, label: str = "Krea 2"
 ) -> Dict[str, Any]:
     """Dequantize ComfyUI 'scaled fp8' weights: ``w = w_fp8.float() * weight_scale``.
 
@@ -288,7 +290,7 @@ def dequantize_scaled_fp8(
     scale_keys = [k for k in sd if isinstance(k, str) and k.endswith(".weight_scale")]
     if not scale_keys:
         return sd
-    worker = _DequantWorker(device)
+    worker = _DequantWorker(device, label)
     out = dict(sd)
     for scale_key in scale_keys:
         weight_key = scale_key[: -len(".weight_scale")] + ".weight"
@@ -299,8 +301,8 @@ def dequantize_scaled_fp8(
                 torch.as_tensor(out[scale_key]),
             )
         del out[scale_key]
-    logger.info("Krea 2: dequantized %d scaled-fp8 tensors -> %s%s",
-                len(scale_keys), dtype,
+    logger.info("%s: dequantized %d scaled-fp8 tensors -> %s%s",
+                label, len(scale_keys), dtype,
                 f" (via {device})" if device and not worker.fell_back else "")
     return out
 
@@ -427,29 +429,24 @@ def convert_krea2_native_to_diffusers(sd: Dict[str, Any]) -> Dict[str, Any]:
     return new_sd
 
 
-def prepare_krea2_state_dict(
+def normalize_quantized_state_dict(
     sd: Dict[str, Any],
     dtype: "Any",
     device: "Any" = None,
     quant_metadata: Any = None,
+    label: str = "Krea 2",
 ) -> Tuple[Dict[str, Any], bool]:
-    """Full normalization pipeline for a Krea 2 single-file state dict.
+    """The model-agnostic half of a ComfyUI single-file load: prefix strip,
+    exact int8-ConvRot / scaled-fp8 dequant, cast of every floating tensor to
+    ``dtype``, refusal of unknown int8 schemes. Keys are NOT renamed — the
+    caller maps the native layout onto its diffusers model. ``label`` names the
+    model family in logs and errors (shared with the MOSS-Image loader).
 
-    ``device`` (optional) streams the per-tensor dequant math through an
-    accelerator — one tensor at a time, <1 GB peak, CPU fallback on any device
-    error (see ``_DequantWorker``). ``quant_metadata`` (optional) is the
-    safetensors ``__metadata__`` dict from ``safe_open(...).metadata()`` —
-    required for third-party int8 files whose quant config lives in the header
-    (``load_file`` drops it; see ``parse_header_quant_layers``).
-
-    Returns ``(diffusers-keyed state dict in ``dtype``, source_was_quantized)``
-    — True for fp8 (scaled or plain) AND int8-ConvRot sources; the flag drives
-    the backend's fp8-resident storage decision (a user shipping a quantized
-    file chose the small-footprint trade already).
+    Returns ``(state dict in ``dtype``, source_was_quantized)``.
     """
     import torch
 
-    sd = strip_comfyui_prefix(sd)
+    sd = strip_comfyui_prefix(sd, label)
     # int8-ConvRot MUST run before the scaled-fp8 path: both formats ship
     # ``.weight_scale`` companions, but int8 weights additionally need the
     # block-Hadamard un-rotation — the fp8 multiply alone would yield silently
@@ -458,9 +455,10 @@ def prepare_krea2_state_dict(
     if was_int8:
         sd = dequantize_int8_convrot(
             sd, dtype, device,
-            header_layers=parse_header_quant_layers(quant_metadata))
+            header_layers=parse_header_quant_layers(quant_metadata, label),
+            label=label)
     was_fp8 = has_fp8_weights(sd)
-    sd = dequantize_scaled_fp8(sd, dtype, device)
+    sd = dequantize_scaled_fp8(sd, dtype, device, label)
     sd = _drop_quant_metadata_keys(sd)
     # Unify EVERY floating tensor to the compute dtype — what
     # ``from_pretrained(dtype=...)`` would do. This covers plain-fp8 files
@@ -489,15 +487,40 @@ def prepare_krea2_state_dict(
     ]
     if leftover_int8:
         raise RuntimeError(
-            f"Krea 2 checkpoint: {len(leftover_int8)} int8 tensor(s) without a "
+            f"{label} checkpoint: {len(leftover_int8)} int8 tensor(s) without a "
             f"recognized quantization config (first few: {leftover_int8[:5]}). "
             "Supported quantized formats: ComfyUI scaled-fp8, plain fp8, and "
             "int8 ConvRot (.comfy_quant). int4/nvfp4/mxfp8 files are not."
         )
+    return sd, (was_fp8 or was_int8)
+
+
+def prepare_krea2_state_dict(
+    sd: Dict[str, Any],
+    dtype: "Any",
+    device: "Any" = None,
+    quant_metadata: Any = None,
+) -> Tuple[Dict[str, Any], bool]:
+    """Full normalization pipeline for a Krea 2 single-file state dict.
+
+    ``device`` (optional) streams the per-tensor dequant math through an
+    accelerator — one tensor at a time, <1 GB peak, CPU fallback on any device
+    error (see ``_DequantWorker``). ``quant_metadata`` (optional) is the
+    safetensors ``__metadata__`` dict from ``safe_open(...).metadata()`` —
+    required for third-party int8 files whose quant config lives in the header
+    (``load_file`` drops it; see ``parse_header_quant_layers``).
+
+    Returns ``(diffusers-keyed state dict in ``dtype``, source_was_quantized)``
+    — True for fp8 (scaled or plain) AND int8-ConvRot sources; the flag drives
+    the backend's fp8-resident storage decision (a user shipping a quantized
+    file chose the small-footprint trade already).
+    """
+    sd, was_quantized = normalize_quantized_state_dict(
+        sd, dtype, device, quant_metadata, label="Krea 2")
     if is_native_krea2_format(sd):
         sd = convert_krea2_native_to_diffusers(sd)
         logger.info("Krea 2: native/ComfyUI key layout remapped to diffusers (%d tensors)", len(sd))
-    return sd, (was_fp8 or was_int8)
+    return sd, was_quantized
 
 
 def reject_incomplete_load(model: Any, *, what: str) -> None:
