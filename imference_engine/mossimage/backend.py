@@ -62,7 +62,7 @@ import re
 from typing import Any, ClassVar, Optional
 
 from imference_engine.catalog.defaults import GenerationDefaults
-from imference_engine.mossimage.builds import AUTO, recommend_build, recommend_turbo_build
+from imference_engine.mossimage.builds import AUTO, recommend_build
 from imference_engine.pipelines.base import PipelineBackend
 
 logger = logging.getLogger(__name__)
@@ -148,9 +148,6 @@ class MossImageBackend(PipelineBackend):
     # only). On an fp8-resident transformer LoRAManager upcasts the adapter to
     # bf16, as for Krea 2.
     supports_loras = True
-    # Family a LoRA must be identified as (managers/lora_inspect) — shared by
-    # the turbo backend, whose engine id differs.
-    lora_family: ClassVar[str] = "moss-image"
 
     # Shared components from the base repo. The transformer is CONFIG-ONLY (its
     # weights come from the checkpoint). The repo's pipeline_moss_image.py
@@ -216,7 +213,7 @@ class MossImageBackend(PipelineBackend):
             return weights_path
         from imference_engine.runtime.offline import fetch
 
-        build = self._recommend_build(_vram_gb())
+        build = recommend_build(_vram_gb())
         logger.info("MOSS-Image auto build: %s (%s)", build.name, build.reason)
         if build.offload:
             # Offload is the Engine's RuntimeConfig, not the backend's: say what
@@ -349,19 +346,14 @@ class MossImageBackend(PipelineBackend):
         return source_was_quantized and torch.cuda.is_available()
 
     @staticmethod
-    def _recommend_build(vram_gb: Optional[float]) -> Any:
-        """This backend's build table (the turbo backend has its own)."""
-        return recommend_build(vram_gb)
-
-    @classmethod
-    def _resolve_encoder_mode(cls) -> str:
+    def _resolve_encoder_mode() -> str:
         """bf16 | fp8. auto asks the build table for this machine's VRAM; fp8
         storage needs CUDA (float8 kernels), so anything else stays bf16."""
         vram = _vram_gb()
         if vram is None:
             return "bf16"
         setting = encoder_setting()
-        return setting if setting != "auto" else cls._recommend_build(vram).encoder
+        return setting if setting != "auto" else recommend_build(vram).encoder
 
     @staticmethod
     def _scheduler_config(base_dir: str) -> dict:
@@ -485,25 +477,3 @@ class MossImageBackend(PipelineBackend):
                 f"Generator on device={device} failed ({e}); falling back to CPU"
             )
             return torch.Generator().manual_seed(seed)
-
-
-class MossImageTurboBackend(MossImageBackend):
-    """MOSS-Image in 8 steps without CFG (backend ``moss-image-turbo``).
-
-    Same model, loader and pipeline as ``moss-image``; what changes is the
-    recipe and what ``weights_path="auto"`` fetches: SFT with the community
-    8-step DMD distillation merged in (``builds.TURBO_BUILDS``). 8 transformer
-    passes per image instead of 100. No CFG, so the negative prompt is inert.
-
-    Any other few-step single file loads here too; a step count in its name
-    still sets ``num_steps`` (see ``weights_defaults``).
-    """
-
-    engine: ClassVar[str] = "moss-image-turbo"
-
-    def engine_defaults(self) -> GenerationDefaults:
-        return GenerationDefaults(guidance_scale=1.0, num_steps=8)
-
-    @staticmethod
-    def _recommend_build(vram_gb: Optional[float]) -> Any:
-        return recommend_turbo_build(vram_gb)

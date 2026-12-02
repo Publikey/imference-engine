@@ -297,7 +297,6 @@ the complete cross-engine reference is in
 | `longcat-edit` | flow DiT (6B) | honored if `guidance > 1` | **1.0** (Turbo, 8 steps) | ignored (flow) | — | ✅ instruction edit (no `strength`) | — | bf16 · fp8 storage, picked per VRAM |
 | `lumina2` | flow DiT (2.6B) | honored (real CFG) | 4.0 (30 steps) | ignored (flow) | `shift`, `cfg_trunc_ratio`, `system_prompt` | ❌ (t2i) | — | bf16 · GGUF, picked per VRAM |
 | `moss-image` | flow DiT (5B) | honored (real CFG) | 3.0 (50 steps) | ignored (flow) | `shift`, `uncond_skip_layers`, `slg_*` | ❌ (t2i) | — | bf16 · int8 / fp8 files held in fp8, picked per VRAM |
-| `moss-image-turbo` | flow DiT (5B) | **ignored** (no CFG) | **1.0** (8 steps) | ignored (flow) | `shift` | ❌ (t2i) | — | int8 file held in fp8, picked per VRAM |
 
 Notes worth knowing: **FLUX** ignores negatives (guidance-distilled) and defaults
 `guidance 3.5`; **Chroma** is de-distilled → true CFG, `guidance 2.0` (higher
@@ -351,8 +350,8 @@ mirrored copy of the Qwen2.5-VL encoder.
 prompts, text in the image and JSON layout prompts. It is not in diffusers: the
 upstream pipeline file is vendored, never loaded from a repository. The civitai
 / ComfyUI single files load as shipped — int8 ConvRot, fp8, bf16. Undistilled
-(50 steps of CFG, two passes each), text-to-image only. The `moss-image-turbo`
-backend runs the community 8-step distillation instead (8 passes, no CFG). `weights_path="auto"`: int8 file + fp8 encoder
+(50 steps of CFG, two passes each), text-to-image only. A community 8-step
+merge runs on the same backend (8 passes, no CFG), as a file with its recipe. `weights_path="auto"`: int8 file + fp8 encoder
 resident on 24 GB (16.8 GB peak), model offload from 11 GiB (9.5 GB), group
 offload below (2.4 GB) — see `mossimage.recommend_build`.
 

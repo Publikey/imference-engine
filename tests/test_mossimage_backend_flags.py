@@ -307,64 +307,19 @@ def test_file_name_recipe_applies_only_without_catalog_defaults(tmp_path):
     assert engine._models.config_for("plain").defaults.num_steps is None
 
 
-# ------------------------------------------------------------ turbo backend
-
-def test_turbo_backend_is_the_8_step_recipe():
-    from imference_engine.mossimage import MossImageTurboBackend
-
-    assert MossImageTurboBackend.engine == "moss-image-turbo"
-    d = MossImageTurboBackend().engine_defaults()
-    assert (d.num_steps, d.guidance_scale) == (8, 1.0)
-    # Same loader, same base tree, same LoRA family as moss-image.
-    assert MossImageTurboBackend.BASE_PATTERNS == MossImageBackend.BASE_PATTERNS
-    assert MossImageTurboBackend.supports_loras is True
-    assert MossImageTurboBackend.lora_family == MossImageBackend.lora_family == "moss-image"
-
-
-@pytest.mark.parametrize("vram", [None, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0])
-def test_turbo_builds_use_the_same_offload_mode_as_the_base_table(vram):
-    """A launcher asks recommend_build() for the offload mode of BOTH backends
-    (the Desktop sidecar keys its table by package)."""
-    from imference_engine.mossimage import recommend_turbo_build
-    from imference_engine.mossimage.builds import TURBO_FILE, TURBO_REPO
-
-    turbo, base = recommend_turbo_build(vram), recommend_build(vram)
-    assert turbo.runtime_kwargs() == base.runtime_kwargs()
-    assert turbo.encoder == base.encoder
-    assert (turbo.repo, turbo.filename) == (TURBO_REPO, TURBO_FILE)
-
-
-def test_turbo_auto_fetches_the_merged_file(monkeypatch):
-    from imference_engine.mossimage import MossImageTurboBackend
-    from imference_engine.mossimage import backend as mod
-    from imference_engine.runtime import offline
-
-    seen = {}
-
-    def fake_fetch(repo, filename, cdn_base, cache_dir, *, namespace):
-        seen.update(repo=repo, filename=filename)
-        return f"/tree/{repo}/{filename}"
-
-    monkeypatch.setattr(offline, "fetch", fake_fetch)
-    monkeypatch.setattr(mod, "_vram_gb", lambda: 24.0)
-    path = MossImageTurboBackend().resolve_weights(AUTO)
-    assert path.endswith("moss_image_sft_8stepdmd_int8_convrot.safetensors")
-    assert seen["repo"] == "Spectrallic/MOSS-Image-SFT-8step-DMD-int8-convrot"
-    # ...while the base backend still gets the 50-step file.
-    assert "8step" not in MossImageBackend().resolve_weights(AUTO)
-
-
-def test_turbo_is_registered_and_takes_moss_loras(tmp_path):
+def test_the_8_step_model_is_a_file_on_the_same_backend():
+    """No second backend: an 8-step checkpoint is a weights file plus a recipe
+    (catalog defaults, or the file-name recipe), like Z-Image Turbo."""
     from imference_engine import Engine, RuntimeConfig
-    from imference_engine.managers.lora_inspect import is_compatible
-    from imference_engine.mossimage import MossImageTurboBackend
+    from imference_engine.catalog.defaults import GenerationDefaults
 
     engine = Engine(runtime=RuntimeConfig(device="cpu")).load()
-    be = engine._backends["moss-image-turbo"]
-    assert isinstance(be, MossImageTurboBackend)
-    engine.register_model("t", backend="moss-image-turbo", weights_path="auto")
-    assert engine._models.config_for("t").defaults.num_steps is None   # engine layer: 8 / 1.0
-    assert is_compatible("moss-image", be.lora_family)
-    assert not is_compatible("zimage", be.lora_family)
-    # A 4-step file on this backend still gets its own step count.
-    assert be.weights_defaults("/w/moss-4-steps-merged.safetensors").num_steps == 4
+    assert "moss-image-turbo" not in engine._backends
+    merged = "/cache/moss_image_sft_8stepdmd_int8_convrot.safetensors"   # the mirrored merge
+    engine.register_model("fast", backend="moss-image", weights_path=merged)
+    d = engine._models.config_for("fast").defaults
+    assert (d.num_steps, d.guidance_scale) == (8, 1.0)
+    engine.register_model("fast-row", backend="moss-image", weights_path=merged,
+                          defaults=GenerationDefaults(num_steps=8, guidance_scale=1.0))
+    engine.register_model("full", backend="moss-image", weights_path="auto")
+    assert engine._models.config_for("full").defaults.num_steps is None   # engine layer: 50 / 3.0
