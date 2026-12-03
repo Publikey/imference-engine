@@ -42,8 +42,7 @@ from imference_engine.managers import builds as bmod  # noqa: E402
 
 if a.vram is not None:
     bmod.cuda_vram_gb = lambda: a.vram
-pkg = {"flux2-klein": "flux2klein", "lumina2": "lumina2", "moss-image": "mossimage",
-       "moss-image-turbo": "mossimage"}[a.backend]
+pkg = {"flux2-klein": "flux2klein", "lumina2": "lumina2", "moss-image": "mossimage"}[a.backend]
 build = importlib.import_module(f"imference_engine.{pkg}.builds").recommend_build(bmod.cuda_vram_gb())
 cfg = RuntimeConfig.from_env()
 if a.offload == "none":

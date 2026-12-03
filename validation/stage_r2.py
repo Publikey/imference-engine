@@ -108,7 +108,6 @@ _BACKENDS = {
     "longcat": "imference_engine.longcat:LongCatBackend",
     "longcat-edit": "imference_engine.longcat:LongCatEditBackend",
     "moss-image": "imference_engine.mossimage:MossImageBackend",
-    "moss-image-turbo": "imference_engine.mossimage:MossImageTurboBackend",
 }
 
 
