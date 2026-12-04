@@ -65,8 +65,18 @@ attention projections of each block are fused (`layers.N.proj.qkv` instead of
 `proj.q` / `proj.k` / `proj.v`). Splitting it is exact — the Comfy-Org bf16 file
 renders the same image as the official repository, pixel for pixel. Quantized
 files are dequantized in memory by the loader shared with Krea 2; nothing is
-rewritten on disk. A file quantized on disk is then **held in float8** (bf16
-compute), about 5 GB instead of 10 GB.
+rewritten on disk. A file quantized on disk is then **held in int8** (bf16
+compute), about 5 GB instead of 10 GB: the four projections of each block keep
+one byte per weight, in the int8 ConvRot scheme of the files, and rebuild their
+bf16 weight for the time of a forward (`core/int8.py`). On an int8 file these
+are the file's own integers, so nothing is lost against it.
+
+Up to 0.8.0 such a file was re-stored in float8. Same size, but float8 has 3
+mantissa bits: 3% of weight error against 1% for int8, and it also flattened
+layers the int8 files leave in full precision (time embedding, modulation
+tables). On the official model the difference stayed small; on a civitai
+finetune it showed as a grey haze over the whole image (2026-12-04).
+`MOSS_IMAGE_STORAGE=fp8` brings that storage back for comparison.
 
 **The 8-step model.** There is one backend: a few-step checkpoint is a weights
 file with its recipe, like a Turbo file on Z-Image. The mirrored one is
@@ -103,9 +113,16 @@ Measured on an RTX 3090 at 1024x1024, 20 steps (2026-11-25).
 | build | VRAM floor | transformer | encoder | offload | peak VRAM | reserved |
 |---|---|---|---|---|---|---|
 | `quality` | 30 GiB | bf16 file (10.2 GB) | fp8 | none | 21.9 GB | 22.5 GB |
-| `balanced` | 20 GiB | int8 file (5.4 GB), held in fp8 | fp8 | none | 16.8 GB | 17.6 GB |
-| `offload` | 11 GiB | int8 file, held in fp8 | fp8 | model | 9.5 GB | 9.6 GB |
-| `minimal` | below 11 GiB | int8 file, held in fp8 | fp8 | group | 2.4 GB | 5.8 GB |
+| `balanced` | 20 GiB | int8 file (5.4 GB) | fp8 | none | 16.8 GB | 17.6 GB |
+| `offload` | 11 GiB | int8 file | fp8 | model | 9.5 GB | 9.6 GB |
+| `minimal` | below 11 GiB | int8 file | fp8 | group | 2.4 GB | 5.8 GB |
+
+The three int8 rows were measured with the file held in float8. Held in int8 it
+takes the same byte per weight in the blocks and leaves about 0.3B parameters
+in bf16 (roughly 0.3 GB more). Re-measured for group offload only (RTX 4070
+Laptop 8 GB, 30 steps, 2026-12-04): 6.4 s per step in int8 against 7.1 s in
+float8, peak 2184 MB against 2178 MB. The resident and model-offload rows are
+**not re-measured yet**.
 
 What the measurements showed:
 
@@ -193,7 +210,8 @@ reference-image attention path the engine does not have.
 | variable | values | default |
 |---|---|---|
 | `MOSS_IMAGE_ENCODER` | `auto` · `bf16` · `fp8` | `auto` (from the VRAM table) |
-| `MOSS_IMAGE_FP8_STORAGE` | `1` · `0` | unset = on for a file quantized on disk, on CUDA |
+| `MOSS_IMAGE_STORAGE` | `auto` · `int8` · `bf16` · `fp8` | `auto`: int8 for a file quantized on disk, on CUDA; bf16 otherwise |
+| `MOSS_IMAGE_FP8_STORAGE` | `1` · `0` | older switch, read when `MOSS_IMAGE_STORAGE` is unset: `1` = fp8, `0` = bf16 |
 | `MOSS_IMAGE_VAE` | `bf16` · `fp32` | `bf16` |
 
 ## CDN layout

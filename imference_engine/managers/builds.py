@@ -40,8 +40,9 @@ class ModelBuild:
     reason: str = ""
     transformer: str = ""
     """Transformer storage for backends whose builds share ONE weights file and
-    differ in how it is held in memory: ``"bf16"`` or ``"fp8"`` (float8 storage,
-    bf16 compute). Empty when the file itself is the choice (GGUF levels)."""
+    differ in how it is held in memory: ``"bf16"``, ``"fp8"`` (float8 storage,
+    bf16 compute) or ``"int8"`` (an int8 file kept as int8, MOSS-Image). Empty
+    when the file itself is the choice (GGUF levels)."""
 
     def runtime_kwargs(self) -> dict:
         """The ``RuntimeConfig`` fields this build needs

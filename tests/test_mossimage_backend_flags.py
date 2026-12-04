@@ -137,11 +137,11 @@ def test_gguf_is_refused_with_a_clear_message(tmp_path):
 @pytest.mark.parametrize("vram,name,transformer,offload", [
     (None, "bf16", "bf16", None),            # no CUDA reading
     (32.0, "quality", "bf16", None),
-    (24.0, "balanced", "fp8", None),         # 24 GB cards: the int8 file, resident
-    (16.0, "offload", "fp8", "model"),
-    (12.0, "offload", "fp8", "model"),
-    (8.0, "minimal", "fp8", "group"),
-    (6.0, "minimal", "fp8", "group"),
+    (24.0, "balanced", "int8", None),         # 24 GB cards: the int8 file, resident
+    (16.0, "offload", "int8", "model"),
+    (12.0, "offload", "int8", "model"),
+    (8.0, "minimal", "int8", "group"),
+    (6.0, "minimal", "int8", "group"),
 ])
 def test_recommend_build_per_vram_tier(vram, name, transformer, offload):
     b = recommend_build(vram)
@@ -155,7 +155,7 @@ def test_builds_are_ordered_and_end_with_a_catch_all():
     assert BUILDS[-1].min_vram_gb == 0.0
     for b in BUILDS:
         assert b.min_vram_gb == 0.0 or b.min_vram_gb >= b.peak_vram_gb + 1.0, b.name
-        assert b.transformer in ("bf16", "fp8") and b.encoder in ("bf16", "fp8")
+        assert b.transformer in ("bf16", "int8") and b.encoder in ("bf16", "fp8")
     assert recommend_build(None).name == "bf16"            # no CUDA: plain weights
     assert recommend_build(None).encoder == "bf16"
     assert build_named(BUILDS[-1].name) is BUILDS[-1]
