@@ -37,9 +37,15 @@ tree (``base_model``, default ``OpenMOSS-Team/MOSS-Image-SFT``).
 
 Residency knobs:
 
-- ``MOSS_IMAGE_FP8_STORAGE`` = 1 | 0 (unset = auto): hold the transformer in
-  float8_e4m3fn with bf16 compute (~5 GB instead of ~10 GB). Auto turns it on
-  for a source that was quantized on disk, on CUDA.
+- ``MOSS_IMAGE_STORAGE`` = auto | int8 | bf16 | fp8: how the transformer is
+  held. ``int8`` keeps the block linears as int8 ConvRot (~5 GB instead of
+  ~10 GB), rebuilt in bf16 for each forward — the same bytes as an int8 file,
+  so nothing is lost against it. ``auto`` picks it for a source that was
+  quantized on disk, on CUDA, and bf16 otherwise. ``fp8`` is the float8
+  storage used up to 0.8.0: same size, three times the weight error (a grey
+  haze on some finetunes) — kept for comparison only. The older
+  ``MOSS_IMAGE_FP8_STORAGE`` = 1 | 0 is still read when this one is unset
+  (1 = fp8, 0 = bf16).
 - ``MOSS_IMAGE_ENCODER`` = auto | bf16 | fp8: the encoder is the big component
   (16.8 GB in bf16); ``fp8`` stores it in float8 (~8.5 GB), ``auto`` follows
   the VRAM table of ``builds.py``.
@@ -76,6 +82,11 @@ DEFAULT_BASE = "OpenMOSS-Team/MOSS-Image-SFT"
 # "conv_depthwise2d_forward_cuda not implemented for Float8_e4m3fn".
 _ENCODER_BF16_MODULES = ("embed_tokens", "norm", "conv1d")
 
+# The layers an int8 ConvRot file quantizes: the four projections of each main
+# block. The text embedder, the time embedding and the modulation tables stay
+# in full precision there, and here.
+_INT8_LAYERS = "^layers[.][0-9]+[.]proj[.]"
+
 # Few-step checkpoints announce themselves in their file name only — nothing in
 # the weights tells a merged distillation from the 50-step model. "8steps",
 # "4-step", "8stepdmd"...: a step count of 16 or less; "turbo" / "dmd" /
@@ -93,6 +104,20 @@ def encoder_setting() -> str:
     """``MOSS_IMAGE_ENCODER``: auto (default) | bf16 | fp8."""
     v = os.environ.get("MOSS_IMAGE_ENCODER", "auto").strip().lower()
     return v if v in ("bf16", "fp8") else "auto"
+
+
+def storage_setting() -> str:
+    """``MOSS_IMAGE_STORAGE``: auto (default) | int8 | bf16 | fp8. Unset, the
+    older ``MOSS_IMAGE_FP8_STORAGE`` still decides (1 = fp8, 0 = bf16)."""
+    v = os.environ.get("MOSS_IMAGE_STORAGE", "").strip().lower()
+    if v in ("int8", "bf16", "fp8"):
+        return v
+    legacy = os.environ.get("MOSS_IMAGE_FP8_STORAGE", "").strip().lower()
+    if legacy in ("1", "true", "yes"):
+        return "fp8"
+    if legacy in ("0", "false", "no"):
+        return "bf16"
+    return "auto"
 
 
 def vae_setting() -> str:
@@ -145,8 +170,8 @@ class MossImageBackend(PipelineBackend):
     engine: ClassVar[str] = "moss-image"
 
     # User LoRAs through MossImageEnginePipeline.load_lora_weights (transformer
-    # only). On an fp8-resident transformer LoRAManager upcasts the adapter to
-    # bf16, as for Krea 2.
+    # only). The adapter is put in bf16 whatever the storage of the layer it
+    # wraps (MossImageEnginePipeline._restore_exact_adapter).
     supports_loras = True
 
     # Shared components from the base repo. The transformer is CONFIG-ONLY (its
@@ -259,7 +284,7 @@ class MossImageBackend(PipelineBackend):
             transformer = MossImageTransformer.from_pretrained(
                 base_dir, subfolder="transformer", local_files_only=True,
                 torch_dtype=torch.bfloat16)
-            self._maybe_fp8_storage(transformer, source_was_quantized=False)
+            self._apply_storage(transformer, source_was_quantized=False)
 
         tokenizer = AutoTokenizer.from_pretrained(
             os.path.join(base_dir, "tokenizer"), local_files_only=True)
@@ -311,39 +336,46 @@ class MossImageBackend(PipelineBackend):
             transformer = MossImageTransformer.from_config(cfg)
         load_into(transformer, sd, what=f"MOSS-Image single file {os.path.basename(path)!r}")
         del sd
-        self._maybe_fp8_storage(transformer, source_was_quantized)
+        self._apply_storage(transformer, source_was_quantized)
         return transformer
 
-    def _maybe_fp8_storage(self, transformer: Any, source_was_quantized: bool) -> None:
-        """Hold the linears in float8_e4m3fn, computing in bf16 (~5 GB resident
-        instead of ~10 GB). The vendored transformer reads its activation dtype
-        from the norm weights, which layerwise casting never re-stores."""
+    def _apply_storage(self, transformer: Any, source_was_quantized: bool) -> None:
+        """Hold the transformer the way ``_resolve_storage`` says: int8 ConvRot
+        or float8 (~5 GB resident instead of ~10 GB), or bf16 as loaded. The
+        vendored transformer reads its activation dtype from the norm weights,
+        which neither storage touches."""
         import torch
 
-        if not self._resolve_fp8_storage(source_was_quantized):
-            return
-        try:
-            transformer.enable_layerwise_casting(
-                storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+        mode = self._resolve_storage(source_was_quantized)
+        if mode == "int8":
+            from imference_engine.core.int8 import apply_int8_storage
+            device = "cuda" if torch.cuda.is_available() else None
+            n = apply_int8_storage(transformer, include=_INT8_LAYERS, device=device)
             logger.info(
-                "MOSS-Image transformer: fp8-resident storage enabled "
-                "(storage=float8_e4m3fn, compute=bfloat16)")
-        except Exception as e:  # noqa: BLE001 — bf16 fallback beats a hard fail
-            logger.warning(f"MOSS-Image fp8-resident storage unavailable ({e}); staying bf16")
+                "MOSS-Image transformer: int8-resident storage enabled "
+                "(%d linears in int8 ConvRot, compute=bfloat16)", n)
+        elif mode == "fp8":
+            try:
+                transformer.enable_layerwise_casting(
+                    storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+                logger.info(
+                    "MOSS-Image transformer: fp8-resident storage enabled "
+                    "(storage=float8_e4m3fn, compute=bfloat16)")
+            except Exception as e:  # noqa: BLE001 — bf16 fallback beats a hard fail
+                logger.warning(f"MOSS-Image fp8-resident storage unavailable ({e}); staying bf16")
 
     @staticmethod
-    def _resolve_fp8_storage(source_was_quantized: bool) -> bool:
-        """``MOSS_IMAGE_FP8_STORAGE``=1 forces on, =0 forces off; unset = auto
-        (source quantized on disk — int8-ConvRot or fp8 — and CUDA available:
-        a quantized file is the small-footprint choice already)."""
+    def _resolve_storage(source_was_quantized: bool) -> str:
+        """int8 | fp8 | bf16. An explicit ``MOSS_IMAGE_STORAGE`` (or the legacy
+        ``MOSS_IMAGE_FP8_STORAGE``) wins; auto = int8 for a source quantized on
+        disk (int8-ConvRot or fp8: the small-footprint choice already) on
+        CUDA, bf16 otherwise."""
         import torch
 
-        env = os.environ.get("MOSS_IMAGE_FP8_STORAGE", "").strip().lower()
-        if env in ("1", "true", "yes"):
-            return True
-        if env in ("0", "false", "no"):
-            return False
-        return source_was_quantized and torch.cuda.is_available()
+        setting = storage_setting()
+        if setting != "auto":
+            return setting
+        return "int8" if source_was_quantized and torch.cuda.is_available() else "bf16"
 
     @staticmethod
     def _resolve_encoder_mode() -> str:

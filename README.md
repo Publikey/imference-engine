@@ -296,7 +296,7 @@ the complete cross-engine reference is in
 | `longcat` | flow DiT (6B) | honored (real CFG) | 4.0 (50 steps) | ignored (flow) | `prompt_rewrite` | ❌ (t2i) | — | bf16 · fp8 storage, picked per VRAM |
 | `longcat-edit` | flow DiT (6B) | honored if `guidance > 1` | **1.0** (Turbo, 8 steps) | ignored (flow) | — | ✅ instruction edit (no `strength`) | — | bf16 · fp8 storage, picked per VRAM |
 | `lumina2` | flow DiT (2.6B) | honored (real CFG) | 4.0 (30 steps) | ignored (flow) | `shift`, `cfg_trunc_ratio`, `system_prompt` | ❌ (t2i) | — | bf16 · GGUF, picked per VRAM |
-| `moss-image` | flow DiT (5B) | honored (real CFG) | 3.0 (50 steps) | ignored (flow) | `shift`, `uncond_skip_layers`, `slg_*` | ❌ (t2i) | — | bf16 · int8 / fp8 files held in fp8, picked per VRAM |
+| `moss-image` | flow DiT (5B) | honored (real CFG) | 3.0 (50 steps) | ignored (flow) | `shift`, `uncond_skip_layers`, `slg_*` | ❌ (t2i) | — | bf16 · int8 / fp8 files held in int8, picked per VRAM |
 
 Notes worth knowing: **FLUX** ignores negatives (guidance-distilled) and defaults
 `guidance 3.5`; **Chroma** is de-distilled → true CFG, `guidance 2.0` (higher

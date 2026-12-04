@@ -5,6 +5,30 @@ All notable changes to imference-engine. Workers pin a **tagged** version (see
 Format loosely follows [Keep a Changelog](https://keepachangelog.com); versioning
 is semver (pre-1.0: breaking changes may ride a minor bump — read **Breaking**).
 
+## [Unreleased]
+
+### Fixed
+
+- **MOSS-Image: grey haze with quantized files.** A file quantized on disk
+  (int8 ConvRot, fp8) was held in float8 after loading. Float8 triples the
+  weight error of an int8 file (3% against 1%, measured) and also flattened
+  layers those files keep in full precision (time embedding, modulation
+  tables); on some civitai finetunes the image came out washed out. Such a file
+  is now held in **int8** (`core/int8.py`): the four projections of each block
+  keep the int8 ConvRot bytes and rebuild their bf16 weight for each forward.
+  Same size in memory, and on an int8 file exactly the file's integers.
+  `MOSS_IMAGE_STORAGE` = `auto` | `int8` | `bf16` | `fp8` chooses;
+  `MOSS_IMAGE_FP8_STORAGE` is still read when it is unset (`1` = fp8,
+  `0` = bf16). Validated on one machine (RTX 4070 Laptop 8 GB, group offload,
+  30 steps, 2026-12-04): the haze is gone, 6.4 s per step against 7.1 s with
+  float8, same peak VRAM (2184 MB against 2178 MB). Resident and model-offload
+  runs, and LoRAs on the pinned stack, are not re-measured.
+
+### Changed
+
+- `mossimage.BUILDS`: `ModelBuild.transformer` is `"int8"` (was `"fp8"`) for
+  the `balanced`, `offload` and `minimal` builds.
+
 ## [0.8.0] — 2026-12-03
 
 ### Added
