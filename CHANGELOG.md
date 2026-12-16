@@ -5,6 +5,39 @@ All notable changes to imference-engine. Workers pin a **tagged** version (see
 Format loosely follows [Keep a Changelog](https://keepachangelog.com); versioning
 is semver (pre-1.0: breaking changes may ride a minor bump — read **Breaking**).
 
+## [0.8.2] — 2026-12-16
+
+### Fixed
+
+- **Anima: "2.9B" finetunes rendered a uniform black image.** These
+  checkpoints interleave 12 extra blocks into the DiT (40 instead of 28). A
+  single-file DiT was always built from the base repo config, so the extra
+  blocks were dropped without an error and the kept ones were the wrong ones.
+  The block count is now read from the checkpoint (28, 40 and 52 all load),
+  and a DiT built with another count than the file holds fails the load.
+- **Anima: a finetune's own text conditioner was ignored.** Single-file
+  checkpoints carry `llm_adapter.*`, the `AnimaTextConditioner` weights; the
+  Cosmos loader skips those keys, so every finetune ran on the base repo's
+  conditioner. They are now loaded from the checkpoint, and a conditioner of
+  another shape (a finetune built for another text encoder) fails the load.
+  **Output change:** a finetune that trained its conditioner renders a
+  different image for the same seed (2B finetunes included). The base
+  checkpoint is pixel-identical before and after.
+- **Anima: a 2B LoRA on a 40-block model had no usable effect.** Every block
+  has the same shape, so the file loaded without error onto the wrong blocks.
+  Its block indices are now renumbered at load (insertion table from
+  `Gazingstars123/Anima-2.9B`'s `expand_manifest.json`). Pairings without a
+  table are refused with an error on the request: a 40-block LoRA on a 2B
+  model, and anything involving a 52-block model other than a 52-block LoRA.
+
+Validated on one machine (RTX PRO 4000 Blackwell 24 GB, diffusers 0.43.0,
+2026-12-16) with Anima base v1.0, Anima-2.9B-preview-v1 and Nova Orange AM
+v7.0: text-to-image, img2img, batch of 4, and one kohya 2B style LoRA on all
+three. A 2.9B takes 25.3 s against 17.8 s for 28 steps at 1024x1024, and 7.2 GB
+peak VRAM against 5.6 GB. 52-block checkpoints are not GPU-tested. A LoRA
+trained on a 40-block model that touches no block above index 27 would be
+taken for a 2B one and renumbered wrongly.
+
 ## [0.8.1] — 2026-12-04
 
 ### Fixed
