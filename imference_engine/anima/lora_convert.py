@@ -36,6 +36,68 @@ _KOHYA_MODULES = [
 ]
 
 
+# --- Layer-expanded DiTs ("Anima 2.9B") --------------------------------------
+# The 2.9B expansion INTERLEAVES 12 new blocks into the 28 of the 2B (positions
+# in the 40-block numbering, from expand_manifest.json of
+# Gazingstars123/Anima-2.9B), so the original blocks changed index: 2B block 2
+# is 2.9B block 3, ... 27 is 39. A LoRA names its blocks by index and every
+# block has the same shape: a 2B LoRA loads on a 2.9B DiT without any error,
+# onto the wrong blocks. Its indices are renumbered instead.
+_EXPANDED_40_INSERTED = frozenset((2, 5, 8, 11, 14, 17, 21, 24, 27, 30, 33, 36))
+_2B_TO_40 = tuple(i for i in range(40) if i not in _EXPANDED_40_INSERTED)
+_KNOWN_BLOCK_COUNTS = (28, 40, 52)  # 2B, 2.9B, 3.8B merges
+
+# A main-DiT block index in any LoRA spelling: "diffusion_model.blocks.3.",
+# "lora_unet_blocks_3_", "transformer.transformer_blocks.3.".
+_BLOCK_INDEX = re.compile(r"(^|[._])((?:transformer_)?blocks[._])(\d+)(?=[._])")
+
+
+def _is_main_block_key(key: str) -> bool:
+    # The text conditioner has "blocks.N" of its own, identical in every variant.
+    return "llm_adapter" not in key and "text_conditioner" not in key
+
+
+def lora_block_count(keys) -> Optional[int]:
+    """The DiT depth a LoRA was made for: the smallest known Anima block count
+    above its highest block index. None when it touches no main block (text
+    conditioner only) — such a file fits every variant."""
+    top = -1
+    for key in keys:
+        if _is_main_block_key(key):
+            m = _BLOCK_INDEX.search(key)
+            if m:
+                top = max(top, int(m.group(3)))
+    if top < 0:
+        return None
+    return next((n for n in _KNOWN_BLOCK_COUNTS if top < n), top + 1)
+
+
+def needs_renumbering(keys, model_blocks: int) -> bool:
+    """True when the LoRA is a 2B (28-block) one and the model a 40-block DiT.
+    Raises ValueError for a pairing that can neither load as-is nor be
+    renumbered (no insertion table), rather than render with misplaced weights."""
+    lora_blocks = lora_block_count(keys)
+    if lora_blocks is None or lora_blocks == model_blocks:
+        return False
+    if (lora_blocks, model_blocks) == (28, 40):
+        return True
+    raise ValueError(
+        f"Anima LoRA made for a {lora_blocks}-block DiT cannot be applied to this "
+        f"{model_blocks}-block model (28 = Anima 2B, 40 = 2.9B, 52 = 3.8B)")
+
+
+def renumber_blocks_2b_to_40(state_dict: dict) -> dict:
+    """A 2B LoRA with its main-block indices moved to the 40-block numbering.
+    Tensors are untouched; text-conditioner keys keep their names."""
+    def moved(key: str) -> str:
+        if not _is_main_block_key(key):
+            return key
+        return _BLOCK_INDEX.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{_2B_TO_40[int(m.group(3))]}", key, count=1)
+
+    return {moved(k): v for k, v in state_dict.items()}
+
+
 def needs_conversion(keys) -> bool:
     """True for a layout diffusers' Anima loader would silently ignore."""
     return any(k.startswith("lora_unet_") or ".lora_down." in k or ".lora_up." in k for k in keys)

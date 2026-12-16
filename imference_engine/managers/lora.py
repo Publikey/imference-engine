@@ -194,7 +194,7 @@ class LoRAManager:
             logger.info("Loading LoRA %r from %s (weight=%s)", name, path, weight)
             # (dir, weight_name) form — offline-safe (see module docstring).
             try:
-                converted = _converted_state_dict(path, family)
+                converted = _converted_state_dict(path, family, pipe)
                 if converted is not None:
                     pipe.load_lora_weights(converted, adapter_name=name)
                 else:
@@ -246,21 +246,43 @@ class LoRAManager:
             logger.warning("Could not deactivate LoRA adapters on pipe: %s", e)
 
 
-def _converted_state_dict(path: str, family: Optional[str]) -> Optional[dict]:
+def _converted_state_dict(
+    path: str, family: Optional[str], pipe: Any = None
+) -> Optional[dict]:
     """A state dict rewritten into a layout diffusers reads, or None to let
     ``load_lora_weights`` read the file as-is. Anima only for now: diffusers
     0.40 silently injects nothing from kohya / lora_down-up Anima files."""
     if family != "anima":
         return None
-    from imference_engine.anima.lora_convert import needs_conversion, to_comfy_lora_ab
+    from imference_engine.anima.lora_convert import (
+        needs_conversion, needs_renumbering, renumber_blocks_2b_to_40, to_comfy_lora_ab)
     from imference_engine.managers.lora_inspect import read_safetensors_header
 
-    if not needs_conversion(k for k in read_safetensors_header(path) if k != "__metadata__"):
+    keys = [k for k in read_safetensors_header(path) if k != "__metadata__"]
+    # A 2B LoRA on a layer-expanded (2.9B) DiT: same shapes, shifted block
+    # indices. ValueError for a pairing with no renumbering table.
+    model_blocks = _anima_block_count(pipe)
+    renumber = model_blocks is not None and needs_renumbering(keys, model_blocks)
+    convert = needs_conversion(keys)
+    if not (renumber or convert):
         return None
     from safetensors.torch import load_file
 
-    logger.info("Converting Anima LoRA %s (kohya / lora_down-up layout)", path)
-    return to_comfy_lora_ab(load_file(path))
+    state_dict = load_file(path)
+    if renumber:
+        logger.info("Renumbering Anima 2B LoRA %s for the %d-block DiT", path, model_blocks)
+        state_dict = renumber_blocks_2b_to_40(state_dict)
+    if convert:
+        logger.info("Converting Anima LoRA %s (kohya / lora_down-up layout)", path)
+        state_dict = to_comfy_lora_ab(state_dict)
+    return state_dict
+
+
+def _anima_block_count(pipe: Any) -> Optional[int]:
+    """Depth of the pipe's DiT (28 for Anima 2B, 40 for 2.9B), None if unknown."""
+    config = getattr(getattr(pipe, "transformer", None), "config", None)
+    count = getattr(config, "num_layers", None)
+    return count if isinstance(count, int) else None
 
 
 def _upcast_float8_adapter(pipe: Any, name: str) -> None:

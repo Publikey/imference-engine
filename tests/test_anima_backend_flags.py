@@ -164,6 +164,55 @@ def test_load_components_leaves_already_local_and_unloadable_specs_alone(tmp_pat
     assert pipe.vae == "loaded:vae"
 
 
+def _dit_keys(n_blocks, prefix="net.blocks."):
+    keys = [f"{prefix}{i}.self_attn.q_proj.weight" for i in range(n_blocks)]
+    # The text conditioner has 6 blocks of its own: they must never be counted.
+    keys += [f"net.llm_adapter.blocks.{i}.self_attn.q_proj.weight" for i in range(6)]
+    return keys + ["net.x_embedder.proj.1.weight", "net.final_layer.linear.weight"]
+
+
+@pytest.mark.parametrize("n_blocks", [28, 40, 52])
+def test_count_dit_blocks_follows_the_checkpoint(n_blocks):
+    """Anima 2B = 28 blocks, the layer-expanded 2.9B = 40, 3.8B merges = 52."""
+    from imference_engine.anima.backend import count_dit_blocks
+    assert count_dit_blocks(_dit_keys(n_blocks)) == n_blocks
+
+
+@pytest.mark.parametrize("prefix", ["net.blocks.", "blocks.", "transformer_blocks."])
+def test_count_dit_blocks_reads_every_key_spelling(prefix):
+    from imference_engine.anima.backend import count_dit_blocks
+    assert count_dit_blocks(_dit_keys(40, prefix)) == 40
+
+
+def test_count_dit_blocks_without_block_keys():
+    """Nothing recognised → None, and the base config's num_layers stands."""
+    from imference_engine.anima.backend import count_dit_blocks
+    assert count_dit_blocks(["net.llm_adapter.blocks.5.mlp.0.weight"]) is None
+
+
+def test_split_text_conditioner_takes_only_the_adapter():
+    """The checkpoint's llm_adapter.* is the AnimaTextConditioner, key for key:
+    it leaves the DiT dict and loses its prefix."""
+    from imference_engine.anima.backend import split_text_conditioner
+    sd = {k: k for k in _dit_keys(2)}
+    adapter = split_text_conditioner(sd)
+    assert sorted(adapter) == [f"blocks.{i}.self_attn.q_proj.weight" for i in range(6)]
+    assert not any("llm_adapter" in k for k in sd)
+    assert "net.blocks.1.self_attn.q_proj.weight" in sd
+    assert split_text_conditioner({"blocks.0.mlp.layer1.weight": 0}) == {}
+
+
+def test_text_conditioner_of_another_shape_is_refused():
+    """A finetune built for another text encoder must not load quietly."""
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+    pipe = SimpleNamespace(text_conditioner=torch.nn.Linear(4, 4, bias=False))
+    AnimaBackend._load_text_conditioner(pipe, {"weight": torch.ones(4, 4)}, "x.safetensors")
+    assert torch.equal(pipe.text_conditioner.weight, torch.ones(4, 4))
+    with pytest.raises(RuntimeError, match="does not match the base"):
+        AnimaBackend._load_text_conditioner(pipe, {"weight": torch.ones(8, 8)}, "x.safetensors")
+
+
 def test_registered_as_a_backend():
     from imference_engine import Engine, RuntimeConfig
     engine = Engine(runtime=RuntimeConfig(device="cpu")).load()

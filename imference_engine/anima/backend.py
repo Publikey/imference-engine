@@ -54,12 +54,38 @@ component specs at the local tree before loading — see its docstring.
 """
 from __future__ import annotations
 import logging
-from typing import Any, ClassVar, Optional
+import re
+from typing import Any, ClassVar, Iterable, Optional
 
 from imference_engine.catalog.defaults import GenerationDefaults
 from imference_engine.pipelines.base import PipelineBackend
 
 logger = logging.getLogger(__name__)
+
+# Main DiT blocks in either spelling: original / ComfyUI ("net.blocks.3.",
+# "blocks.3.") or diffusers ("transformer_blocks.3."). Anchored at the start so
+# the text conditioner's own "llm_adapter.blocks.N." never counts.
+_DIT_BLOCK_KEY = re.compile(r"^(?:net\.)?(?:transformer_blocks|blocks)\.(\d+)\.")
+
+
+def count_dit_blocks(keys: Iterable[str]) -> Optional[int]:
+    """Number of main transformer blocks a DiT state dict holds (highest block
+    index + 1), or None when no block key is recognised. Expects keys with the
+    ComfyUI wrapper prefix already stripped."""
+    indices = [int(m.group(1)) for m in map(_DIT_BLOCK_KEY.match, keys) if m]
+    return max(indices) + 1 if indices else None
+
+
+def split_text_conditioner(sd: dict) -> dict:
+    """Pop the text conditioner tensors ("[net.]llm_adapter.*") out of a DiT
+    state dict, in place, and return them keyed as ``AnimaTextConditioner``
+    expects (prefix removed). Empty when the checkpoint ships none."""
+    out = {}
+    for key in list(sd):
+        inner = key.removeprefix("net.")
+        if inner.startswith("llm_adapter."):
+            out[inner.removeprefix("llm_adapter.")] = sd.pop(key)
+    return out
 
 
 class AnimaBackend(PipelineBackend):
@@ -218,12 +244,35 @@ class AnimaBackend(PipelineBackend):
             if any(k.startswith(_prefix) for k in sd):
                 sd = {k.removeprefix(_prefix): v for k, v in sd.items()}
                 break
+        # The checkpoint also carries the text conditioner ("llm_adapter.*", the
+        # exact AnimaTextConditioner layout). The Cosmos loader ignores those
+        # keys, so a finetune that trained its adapter would run on the base
+        # one. Split them out here and load them once the pipe is built.
+        adapter_sd = split_text_conditioner(sd)
+
+        # Layer-expanded finetunes ("Anima 2.9B" = 40 blocks, 3.8B merges = 52)
+        # keep the base width and only add main blocks. The base config says
+        # 28: without the override the extra blocks are dropped silently and,
+        # the new ones being interleaved, the kept ones are the wrong ones
+        # (black images). from_single_file merges a model-signature kwarg into
+        # the loaded config.
+        num_blocks = count_dit_blocks(sd)
+        overrides = {"num_layers": num_blocks} if num_blocks else {}
+        if num_blocks:
+            logger.info("Anima DiT: %d transformer blocks in %s", num_blocks, local_path)
         transformer = CosmosTransformer3DModel.from_single_file(
             sd,
             config=os.path.join(base_dir, "transformer"),
             local_files_only=True,
             dtype=torch.bfloat16,
+            **overrides,
         )
+        built = len(getattr(transformer, "transformer_blocks", None) or [])
+        if num_blocks and built != num_blocks:
+            raise RuntimeError(
+                f"Anima DiT built with {built} blocks but {local_path} holds "
+                f"{num_blocks}: the num_layers override was not applied."
+            )
 
         # Base modular pipeline; inject our DiT, then load the remaining components
         # (load_components skips the already-set transformer, so the base DiT is
@@ -231,7 +280,32 @@ class AnimaBackend(PipelineBackend):
         pipe = ModularPipeline.from_pretrained(base_dir)
         pipe.update_components(transformer=transformer)
         self._load_components(pipe, base_dir)
+        if adapter_sd:
+            self._load_text_conditioner(pipe, adapter_sd, local_path)
         return pipe
+
+    @staticmethod
+    def _load_text_conditioner(pipe: Any, adapter_sd: dict, source: str) -> None:
+        """Overwrite the base text conditioner with the checkpoint's own.
+        Strict: an adapter of another shape means the finetune targets a
+        different text stack than the base repo's, and must not load quietly."""
+        conditioner = getattr(pipe, "text_conditioner", None)
+        if conditioner is None:
+            logger.warning(
+                "Anima pipe has no text_conditioner; %d adapter tensors of %s unused",
+                len(adapter_sd), source)
+            return
+        dtype = next(conditioner.parameters()).dtype
+        try:
+            conditioner.load_state_dict(
+                {k: v.to(dtype) for k, v in adapter_sd.items()}, strict=True)
+        except RuntimeError as e:
+            raise RuntimeError(
+                f"Anima: the text conditioner in {source} does not match the base "
+                f"repo's (a finetune built for another text encoder?): {e}"
+            ) from e
+        logger.info("Anima text conditioner: %d tensors loaded from %s",
+                    len(adapter_sd), source)
 
     def prefetch_base(self, base_model: Optional[str] = None) -> None:
         """Warm the base modular repo (Qwen3 encoder + VAE + text conditioner +
