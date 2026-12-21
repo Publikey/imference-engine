@@ -41,6 +41,12 @@ class ZImageBackend(PipelineBackend):
     # pipe also drives img2img.
     supports_loras = True
 
+    # Prompt tokens the Qwen text encoder sees. diffusers' ZImagePipeline defaults
+    # to 512 and silently truncates past it: with 4000-character prompts (~850
+    # tokens) the last third of the prompt was ignored. Padding is masked out of
+    # the embeddings, so short prompts cost the transformer nothing extra.
+    MAX_SEQUENCE_LENGTH: ClassVar[int] = 1024
+
     # Files needed from a Z-Image base repo (Tongyi-MAI/Z-Image[-Turbo]) for the
     # base_model path. The shared tokenizer + (Qwen-family) text_encoder + VAE are
     # FULL weights. The transformer + scheduler are CONFIG-ONLY: from_single_file
@@ -244,6 +250,7 @@ class ZImageBackend(PipelineBackend):
             "guidance_scale": guidance_scale,
             "generator": generator,
             "num_images_per_prompt": chunk_size,
+            "max_sequence_length": self.MAX_SEQUENCE_LENGTH,
         }
         if image is not None:
             # img2img: ZImageImg2ImgPipeline takes the size from the source image.
