@@ -54,3 +54,14 @@ def test_base_checkpoint_is_a_catalog_row(tmp_path):
         clip_skip=None, chunk_size=1, generator=None)
     assert kw["guidance_scale"] == 4.0 and kw["num_inference_steps"] == 40
 
+
+
+def test_zimage_max_sequence_length_covers_long_prompts():
+    """diffusers defaults to 512 tokens and truncates silently; 4000-char prompts need more."""
+    from imference_engine.zimage.backend import ZImageBackend
+    be = ZImageBackend()
+    for image in (None, object()):
+        kw = be.build_inference_kwargs(
+            width=1024, height=1024, num_steps=8, guidance_scale=1.0,
+            clip_skip=None, chunk_size=1, generator=None, image=image)
+        assert kw["max_sequence_length"] == 1024
