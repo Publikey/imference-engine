@@ -118,7 +118,15 @@ class ZImageBackend(PipelineBackend):
             local_files_only=True,
         )
 
-        local_path = self._strip_comfyui_prefix(local_path)
+        if self._has_comfyui_prefix(local_path):
+            # ComfyUI-format finetune (keys prefixed `model.diffusion_model.`):
+            # strip the prefix IN MEMORY and build the pipeline from parts. The
+            # checkpoint on disk is never rewritten: no second full copy needed
+            # on disk, and no risk of leaving a truncated file if the disk fills
+            # up mid-write (imference-engine#22).
+            return self._load_prefixed_transformer_pipeline(
+                local_path, base_dir, text_encoder=text_encoder,
+                tokenizer=tokenizer, vae=vae)
 
         # config=base_dir + local_files_only pins the pipeline layout (model_index
         # + transformer/scheduler configs) to the mirrored tree. Without it,
@@ -134,33 +142,69 @@ class ZImageBackend(PipelineBackend):
             dtype=torch.bfloat16,
         )
 
-    @staticmethod
-    def _strip_comfyui_prefix(filepath: str) -> str:
-        """Strip the `model.diffusion_model.` key prefix from a safetensors file.
+    COMFYUI_PREFIX: ClassVar[str] = "model.diffusion_model."
 
-        WARNING: rewrites the file in place. Acceptable for worker pods that own
-        their model cache, but problematic for desktop users — a future refactor
-        should strip in memory and pass the stripped state_dict directly to
-        diffusers (need to bypass from_single_file).
-        """
+    @classmethod
+    def _has_comfyui_prefix(cls, filepath: str) -> bool:
+        """True if the safetensors keys carry the ComfyUI `model.diffusion_model.`
+        prefix. Reads the header only (no tensor is loaded)."""
         from safetensors import safe_open
-        from safetensors.torch import load_file, save_file
 
         with safe_open(filepath, framework="pt") as f:
-            first_key = next(iter(f.keys()))
-        if not first_key.startswith("model.diffusion_model."):
-            return filepath
+            first_key = next(iter(f.keys()), "")
+        return first_key.startswith(cls.COMFYUI_PREFIX)
 
-        logger.info(f"Stripping ComfyUI 'model.diffusion_model.' prefix in {filepath}")
+    @classmethod
+    def _load_stripped_state_dict(cls, filepath: str) -> dict:
+        """Load a ComfyUI-format checkpoint and strip the key prefix in memory.
+
+        Never writes to disk: the original file stays untouched (it used to be
+        rewritten in place with save_file, which needed a second full copy of
+        the model on disk and could truncate it on ENOSPC, see #22)."""
+        from safetensors.torch import load_file
+
+        prefix = cls.COMFYUI_PREFIX
         state_dict = load_file(filepath)
-        new_dict = {
-            (k.replace("model.diffusion_model.", "", 1)
-             if k.startswith("model.diffusion_model.") else k): v
-            for k, v in state_dict.items()
+        stripped = {
+            (k[len(prefix):] if k.startswith(prefix) else k): state_dict.pop(k)
+            for k in list(state_dict.keys())
         }
-        save_file(new_dict, filepath)
-        logger.info(f"Stripped {len(new_dict)} keys")
-        return filepath
+        logger.info(
+            "Stripped ComfyUI prefix in memory for %s (%d keys, file untouched)",
+            filepath, len(stripped))
+        return stripped
+
+    def _load_prefixed_transformer_pipeline(
+        self, local_path: str, base_dir: str, *, text_encoder: Any,
+        tokenizer: Any, vae: Any,
+    ) -> Any:
+        """Build a ZImagePipeline from a prefixed checkpoint without rewriting it:
+        transformer from the in-memory stripped state dict (config pinned to the
+        mirrored base tree), scheduler + shared components from base_dir."""
+        import torch
+        from diffusers import (
+            FlowMatchEulerDiscreteScheduler, ZImagePipeline,
+            ZImageTransformer2DModel,
+        )
+
+        state_dict = self._load_stripped_state_dict(local_path)
+        transformer = ZImageTransformer2DModel.from_single_file(
+            state_dict,
+            config=base_dir,
+            subfolder="transformer",
+            local_files_only=True,
+            torch_dtype=torch.bfloat16,
+        )
+        del state_dict
+        scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(
+            base_dir, subfolder="scheduler", local_files_only=True)
+        return ZImagePipeline(
+            scheduler=scheduler,
+            vae=vae,
+            text_encoder=text_encoder,
+            tokenizer=tokenizer,
+            transformer=transformer,
+        )
 
     def prefetch_base(self, base_model: Optional[str] = None) -> None:
         """Pull a base_model's shared components (tokenizer + text_encoder + vae)
